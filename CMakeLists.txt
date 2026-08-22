@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.24)
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES 103 CACHE STRING "CUDA architectures")
+endif()
+project(cuda_kernel_lab LANGUAGES CXX CUDA)
+find_package(CUDAToolkit REQUIRED)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CUDA_STANDARD 17)
+add_library(lab_options INTERFACE)
+target_include_directories(lab_options INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/common)
+target_compile_options(lab_options INTERFACE
+  $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math;-lineinfo;-Xptxas=-v>)
+
+function(add_lab name source)
+  add_executable(${name} ${source})
+  target_link_libraries(${name} PRIVATE lab_options)
+endfunction()
+
+add_lab(vector_add_bench operators/01_vector_add/benchmark.cu)
+add_lab(reduce_sum_bench operators/02_reduce_sum/benchmark.cu)
+add_lab(transpose_bench operators/03_transpose/benchmark.cu)
+add_lab(softmax_bench operators/04_softmax/benchmark.cu)
+add_lab(layernorm_bench operators/05_layernorm/benchmark.cu)
+add_lab(gemm_bench operators/06_gemm/benchmark.cu)
+add_lab(calibrate_roofs tools/calibrate_roofs.cu)
+target_link_libraries(calibrate_roofs PRIVATE CUDA::cublas)

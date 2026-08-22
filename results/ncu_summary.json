@@ -1,0 +1,84 @@
+{
+  "gpu": "NVIDIA B300 SXM6 AC",
+  "cc": "10.3",
+  "ncu": "2025.3.1",
+  "cache_control": "none (warm/steady-state)",
+  "profiles": {
+    "vector_float4": {
+      "ncu_duration_us": 121.31,
+      "dram_tbytes_s": 6.71,
+      "dram_pct": 87.52,
+      "actual_dram_bytes": 812524288,
+      "active_warps_per_scheduler": 12.38,
+      "eligible_warps_per_scheduler": 0.30,
+      "long_scoreboard_cycles": 49.7,
+      "long_scoreboard_share_pct": 84.3,
+      "achieved_occupancy_pct": 76.13
+    },
+    "vector_ilp4": {
+      "ncu_duration_us": 123.07,
+      "dram_tbytes_s": 6.55,
+      "dram_pct": 85.46,
+      "actual_dram_bytes": 809169920,
+      "active_warps_per_scheduler": 14.18,
+      "eligible_warps_per_scheduler": 0.21,
+      "long_scoreboard_cycles": 79.5,
+      "long_scoreboard_share_pct": 96.4,
+      "achieved_occupancy_pct": 86.13
+    },
+    "transpose_shared32": {
+      "ncu_duration_us": 482.85,
+      "dram_tbytes_s": 1.12,
+      "dram_pct": 14.58,
+      "eligible_warps_per_scheduler": 0.52,
+      "warp_cycles_per_issued_instruction": 68.10,
+      "shared_load_bank_conflicts": 66024182
+    },
+    "transpose_shared33": {
+      "ncu_duration_us": 138.59,
+      "dram_tbytes_s": 3.89,
+      "dram_pct": 50.71,
+      "actual_dram_bytes": 537088256,
+      "eligible_warps_per_scheduler": 3.93,
+      "warp_cycles_per_issued_instruction": 17.55,
+      "shared_load_bank_conflicts": 254708
+    },
+    "reduce_float4_partial": {
+      "ncu_duration_us": 8.38,
+      "dram_pct": 0.80,
+      "actual_dram_bytes": 0,
+      "l2_hit_rate_pct": 93.92,
+      "eligible_warps_per_scheduler": 1.42
+    },
+    "softmax_register": {
+      "ncu_duration_us": 85.98,
+      "dram_tbytes_s": 3.16,
+      "dram_pct": 41.26,
+      "compute_pct": 65.64,
+      "actual_dram_bytes": 268938240,
+      "eligible_warps_per_scheduler": 2.00,
+      "achieved_occupancy_pct": 90.01
+    },
+    "layernorm_float4": {
+      "ncu_duration_us": 94.59,
+      "dram_tbytes_s": 2.89,
+      "dram_pct": 37.64,
+      "compute_pct": 57.43,
+      "actual_dram_bytes": 269367808,
+      "eligible_warps_per_scheduler": 1.66,
+      "achieved_occupancy_pct": 89.25
+    },
+    "gemm_float4": {
+      "ncu_duration_us": 171.97,
+      "dram_pct": 0.00,
+      "compute_pct": 42.19,
+      "actual_dram_bytes": 400896,
+      "l2_hit_rate_pct": 96.86,
+      "eligible_warps_per_scheduler": 0.73,
+      "active_warps_per_scheduler": 3.62,
+      "achieved_occupancy_pct": 22.63
+    }
+  },
+  "note": "NCU durations are profiler-only and are not used for the unprofiled useful-throughput points. Raw .ncu-rep files are regenerated locally under results/raw/."
+}
+

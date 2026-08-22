@@ -1,0 +1,2 @@
+{"calibration":"hbm_copy","median_ms":0.316800,"p10_ms":0.316192,"p90_ms":0.317450,"working_set_bytes":2147483648,"traffic_bytes":2147483648,"blocks":65535,"sustained_gbps":6778.673}
+{"calibration":"fp32_cublas_pedantic","median_ms":16.045296,"p10_ms":16.037060,"p90_ms":16.056784,"flops":1099511627776,"sustained_tflops":68.525482,"fma_flops":2}

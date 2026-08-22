@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LayerNorm · CUDA Kernel Lab</title><link rel="stylesheet" href="../../docs/assets/style.css"></head><body>
+<nav><a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a><div class="links"><a href="#stages">阶段</a><a href="#roofline">Roofline</a><a href="#numerics">数值</a><a href="#profile">验证</a></div></nav>
+<div class="wrap"><div class="breadcrumbs"><a href="../../docs/index.html">HOME</a> / 05_LAYERNORM</div><header class="doc-hero"><div class="eyebrow">05 · Fusion / numerical stability</div><h1>LayerNorm</h1><p class="lede">同一个数学结果有两条优化轴：减少 X 的遍历与中间量，以及选择统计公式的数值稳定性。最快不总是最稳。</p><div class="chips"><span class="chip">32768 × 1024</span><span class="chip">FP32</span><span class="chip">affine fused</span></div></header>
+<div class="article"><aside class="toc"><a href="#model">问题模型</a><a href="#stages">优化阶段</a><a href="#roofline">Roofline</a><a href="#numerics">数值权衡</a><a href="#profile">NCU 假设</a></aside><main>
+<section id="model"><h2>问题与边界</h2><p>边界包含 mean/variance、normalize、gamma/beta affine 与 Y 写回；gamma/beta 的 cold compulsory bytes 只计一次，但实际每行访问通常由 L2 cache 复用。</p><div class="formula">F_convention ≈ 8MN · B_ideal = 8MN + 8N · AI_ideal ≈ 1 op/byte</div></section>
+<section id="stages"><h2>受控优化阶段</h2>
+<div class="stage"><div class="tag">00_thread</div><div><h3>一线程一行，三遍 X</h3><p>简单可靠，但行内串行，难以产生足够 memory-level parallelism。</p></div></div>
+<div class="stage"><div class="tag">01_sumsq</div><div><h3>block sum / sumsq</h3><p>并行统计 E[x] 与 E[x²]，随后 fused affine。速度好，但 <code>E[x²]-E[x]²</code> 在均值大、方差小时存在灾难性消减。</p></div></div>
+<div class="stage"><div class="tag">02_welford</div><div><h3>并行 Welford merge</h3><p>每线程形成局部 <code>(mean,M2,count)</code>，再成对合并。更多指令与 shared traffic 换来更稳定的统计。</p></div></div>
+<div class="stage"><div class="tag">03_float4</div><div><h3>float4 + warp shuffle</h3><p>向量化输入与 affine 参数，warp 层完成大部分规约，只保留 8 个 warp partial。它回到 sum/sumsq，明确选择吞吐优先。</p></div></div>
+</section>
+<div class="callout"><strong>B300 实测：</strong> 00→03 从 0.6293 ms 降到 0.0622 ms（10.12×），Roofline efficiency 63.66%。Welford median 为 0.1638 ms，明确展示稳定性成本；最终 actual/ideal traffic=1.0035，且无 local spill。</div>
+<section id="roofline"><h2>Roofline 与参数复用</h2><p>ideal 点将 gamma/beta 视为 unique cold payload；observed DRAM bytes 可能更低（warm L2）或更高（X 多遍/refetch）。因此文档同时保留 ideal/useful 和 observed/useful 点。低 AI 表明最终多半靠近 memory roof，但 Welford 可能因额外算术与同步落在 roof 下方。</p></section>
+<section id="numerics"><h2>性能不能覆盖数值语义</h2><div class="table-wrap"><table><thead><tr><th>公式</th><th>优点</th><th>风险</th></tr></thead><tbody><tr><td>sum/sumsq</td><td>两个可并行标量规约</td><td>方差消减、负小值需 clamp</td></tr><tr><td>Welford</td><td>稳定、可分片 merge</td><td>指令多、pair dependency 较强</td></tr></tbody></table></div><p>正确性测试应包含大均值小方差、常量行、极端值，而不只是标准正态随机数。</p></section>
+<section id="profile"><h2>Profiler 证据链</h2><p>比较 01/02 的 FP32 instructions、barrier/dependency stall 和时延；比较 01/03 的 DRAM/L2 sectors、shared throughput、registers 与 spill。若 03 occupancy 下降但 eligible warps 与带宽上升，才支持“ILP 换 occupancy”的解释。</p></section>
+</main></div></div><footer><div class="wrap"><a href="../04_softmax/tutorial.html">← Softmax</a> · <a href="../06_gemm/tutorial.html">GEMM →</a></div></footer></body></html>

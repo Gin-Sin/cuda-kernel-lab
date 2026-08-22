@@ -1,0 +1,16 @@
+GPU: NVIDIA B300 SXM6 AC, compute capability 10.3, 148 SM
+GPU count on host: 8
+Driver: 590.44.01
+Memory: 275040 MiB per GPU
+Power limit: 1100 W
+Observed calibration clocks: SM 2032 MHz, memory 3996 MHz, P0
+Observed calibration power samples: 218–637 W after ramp-up
+CUDA compiler: 13.0.88 (build 36424714_0)
+Nsight Compute: 2025.3.1.0 (build 36398880)
+CMake: 3.31.6
+PyTorch: 2.9.0a0+145a3a7bda.nv25.10, CUDA 13.0
+TileLang: 0.1.13
+Build target: sm_103, Release, --use_fast_math, -lineinfo
+Benchmark cache boundary: warmed kernel-only; NCU --cache-control none
+Note: clocks are dynamic; NCU reported approximately 1.06–1.07 GHz SM frequency during profiler replay.
+

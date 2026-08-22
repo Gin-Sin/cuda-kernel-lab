@@ -1,0 +1,8 @@
+build*/
+.venv/
+.wheelhouse/
+__pycache__/
+*.pyc
+*.ncu-rep
+results/raw/
+docs/data/results.json

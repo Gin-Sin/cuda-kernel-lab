@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Softmax · CUDA Kernel Lab</title><link rel="stylesheet" href="../../docs/assets/style.css"></head><body>
+<nav><a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a><div class="links"><a href="#stages">阶段</a><a href="#roofline">Roofline</a><a href="#online">在线归一化</a><a href="#profile">验证</a></div></nav>
+<div class="wrap"><div class="breadcrumbs"><a href="../../docs/index.html">HOME</a> / 04_SOFTMAX</div><header class="doc-hero"><div class="eyebrow">04 · Reduction / register residency</div><h1>Row Softmax</h1><p class="lede">Softmax 把两次规约和逐元素变换绑在一起。性能取决于行宽、数据驻留位置，以及是否为了统计量反复读取输入。</p><div class="chips"><span class="chip">32768 × 1024</span><span class="chip">FP32</span><span class="chip">stable max subtraction</span></div></header>
+<div class="article"><aside class="toc"><a href="#model">问题模型</a><a href="#stages">优化阶段</a><a href="#roofline">Roofline</a><a href="#online">在线/缓存</a><a href="#profile">NCU 假设</a></aside><main>
+<section id="model"><h2>问题与计数约定</h2><p>每行先求 max，再计算 exp 与 sum，最后归一化。本教程约定比较、减法、exp、加法、乘/除各记 1，总计约 5MN useful ops；这只是明确的教学约定，不能拿它与任意硬件 FP32 peak 直接等同。</p><div class="formula">F_convention ≈ 5MN · B_ideal = 8MN · AI_ideal ≈ 0.625 op/byte</div></section>
+<section id="stages"><h2>受控优化阶段</h2>
+<div class="stage"><div class="tag">00_thread</div><div><h3>一线程一行</h3><p>每行三遍输入，单线程依赖链很长；grid 虽大，但单行内部完全串行。</p></div></div>
+<div class="stage"><div class="tag">01_block</div><div><h3>一 block 一行</h3><p>256 threads 分担列，用 shared tree 做 max/sum。并行度提升，但两次规约各有多轮 barrier。</p></div></div>
+<div class="stage"><div class="tag">02_warp</div><div><h3>一 warp 一行</h3><p>用 shuffle 消除 block barrier，一 block 同时处理 8 行。对 1024 列，每 lane 仍保有 32 个元素的顺序工作。</p></div></div>
+<div class="stage"><div class="tag">03_register</div><div><h3>一 block 一行 + 寄存器缓存</h3><p>每线程缓存最多 4 个元素，只从 HBM 读一次，再在寄存器上完成 max、exp/sum 与输出。代价是寄存器压力和限定的最大行宽。</p></div></div>
+</section>
+<div class="callout"><strong>B300 实测：</strong> 00→03 从 0.5577 ms 降到 0.0593 ms（9.40×），ideal Roofline efficiency 为 66.75%。NCU actual/ideal traffic=1.0019，3.16 TB/s DRAM、65.64% compute，说明余量已不只是 HBM 带宽。</div>
+<section id="roofline"><h2>Ideal AI 与 observed AI 必须分开</h2><p>00/01/02 的源码通常多次读取 X，actual DRAM/L2 traffic 可能高于 compulsory 4MN bytes；cache 也可能把重读留在 L2。03 的算法目标是把输入重读移到寄存器。NCU actual DRAM bytes 才能判定 traffic amplification。</p><div class="formula">A_traffic = actual_DRAM_bytes / (X_unique + Y_unique)</div></section>
+<section id="online"><h2>Online softmax 与寄存器驻留</h2><p>通用 online merge 维护每个分片的 <code>(m,d)</code>：合并时用新 max 重新缩放旧分母。本 CUDA 最终阶段针对 1024 列选择更直观的 register-cache：一次加载全部行片段，再做两次寄存器遍历。TileLang 版本展示 fragment reduction；扩展到超长行时应改为分块 online merge。</p><p>Little’s Law 在这里不仅针对 HBM：exp 依赖链和 reduction latency 同样需要多个 independent rows/warps 覆盖。比较 warp-per-row 和 block-per-row 的 eligible warps 与 instruction issue。</p></section>
+<section id="profile"><h2>Profiler 证据链</h2><p>关注 DRAM/L2 bytes、special-function pipe、barrier stall、registers/thread、occupancy 与 eligible warps。03 只有在 actual bytes 下降且没有 spill/local-memory traffic 时，才能确认“寄存器缓存”实现了目标机制。</p></section>
+</main></div></div><footer><div class="wrap"><a href="../03_transpose/tutorial.html">← Transpose</a> · <a href="../05_layernorm/tutorial.html">LayerNorm →</a></div></footer></body></html>
