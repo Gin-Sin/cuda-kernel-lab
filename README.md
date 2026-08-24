@@ -13,8 +13,10 @@
 | `05_layernorm` | LayerNorm | sum/sumsq / Welford → register reload → cluster Welford |
 | `06_gemm` | GEMM | FP32 tiling → WMMA → Blackwell 2-SM TMA / UMMA / TMEM |
 | `07_topk` | Row Top-K | register/radix 对照 → warp k-way merge → shape dispatch |
-| `08_prefix_sum` | Row + Device Prefix | warp/CUB block scan → device-wide decoupled look-back |
+| `08_prefix_sum` | Row + Device Prefix | reusable inclusive/exclusive → device look-back → compaction/radix fusion |
 | `09_rmsnorm` | Fused Residual RMSNorm | FP16 I/O + FP32 reduce → shuffle → half2 register residency |
+| `10_rope` | GQA RoPE | split/interleaved layout → cached table → half2 + cache offset |
+| `11_quantization` | INT8 / FP8 | per-channel pack4 → W8A8 DP4A → E4M3 KV cache |
 
 ## 快速开始
 
@@ -36,7 +38,7 @@ python operators/04_softmax/pytorch_impl.py
 python operators/04_softmax/tilelang_impl.py
 ```
 
-直接打开 [`docs/index.html`](docs/index.html) 阅读教程。Transpose 提供“预测 → 局部改码 → B300 实测回放 → 因果复盘”的交互实验，覆盖 padding、XOR swizzle 与 `cp.async`。[`docs/interview-track.html`](docs/interview-track.html) 对照 18 个经典 CUDA 主题，提供搜索、筛选、随机练习、计时器、掌握度和本地草稿，并把未实现的 RoPE/Attention/GEMV/Sort/Quantization 明确标为 gap。[`docs/foundations.html`](docs/foundations.html) 补齐地址映射、collectives、ArgMax 语义、同步与正确性地基。学习状态仅保存在浏览器本地。
+直接打开 [`docs/index.html`](docs/index.html) 阅读教程。Transpose 提供“预测 → 局部改码 → B300 实测回放 → 因果复盘”的交互实验，覆盖 padding、XOR swizzle 与 `cp.async`。[`docs/interview-track.html`](docs/interview-track.html) 对照 18 个经典 CUDA 主题，提供搜索、筛选、随机练习、计时器、掌握度和本地草稿；RoPE 与 Quantization 已转为 measured，Attention/decode 与完整 Sort 保持公开 gap。[`docs/foundations.html`](docs/foundations.html) 补齐地址映射、collectives、ArgMax 语义、同步与正确性地基。学习状态仅保存在浏览器本地。
 
 推荐在仓库根目录启动静态服务器，以便浏览器稳定保存学习进度：
 
@@ -88,10 +90,10 @@ CUDA_VISIBLE_DEVICES=0 tools/profile_stage.sh \
 
 ## 当前 B300 快照
 
-- 57 个可执行 CUDA stages/variants：53 个主边界点与 4 个额外 cross-boundary stages；本轮主表 53/53、扩展 sweep 50/50 正确。
+- 73 个可执行 CUDA stages/variants：69 个主边界点与 4 个额外 cross-boundary stages；本轮主表 69/69、扩展 sweep 50/50 正确。
 - 独立 roofs：HBM copy 6.795 TB/s、严格 FP32 68.517 TFLOP/s、TF32 TensorOp 946.432 TFLOP/s、FP16 TensorOp 1973.393 TFLOP/s。
 - Blackwell 2-SM TMA/UMMA/TMEM GEMM 在 4096³ 达约 1.52 PFLOP/s；NCU Tensor pipe 77.2%，SASS 确认 TMA multicast、two-CTA UMMA 与 TMEM load。
-- Transpose `cp.async` 成为本轮最快点；Reduce/Softmax/LayerNorm 的 cluster 路线和 Vector `cp.async` 负对照保留为可运行负结果。Top-K 通过 rows sweep 进行 shape dispatch；Prefix Sum 包含 CUB 与自写 device-wide look-back；新增 Fused Residual RMSNorm 的四阶段 FP16/FP32 混合精度路线。
+- Transpose `cp.async`、Reduce/Softmax/LayerNorm 的 cluster 路线及 Vector `cp.async` 负对照都保留为可运行实验。Top-K 通过 rows sweep 分派；Prefix Sum 已进入 compaction/radix consumer；RoPE 覆盖 GQA/layout/cache offset；量化覆盖 per-channel INT8、DP4A 与 FP8 KV cache。
 - 原始时延、校准与 NCU 摘要在 [`results/`](results/)；HTML 报告不会把 NCU duration 混入 event timing。
 
 ## 参考资料

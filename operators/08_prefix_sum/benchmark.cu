@@ -5,6 +5,7 @@
 #include "stages/03_warp_hierarchical.cuh"
 #include "stages/04_cub_block_scan.cuh"
 #include "stages/10_vectorized_warp_scan.cuh"
+#include "stages/11_reusable_scan.cuh"
 
 namespace {
 __global__ void fill_scan_input(int* x, size_t n) {
@@ -59,6 +60,7 @@ int main(int argc, char** argv) {
   RUN_STAGE("03_warp_hierarchical", prefix_sum_stage3::launch);
   RUN_STAGE("04_cub_block_scan", prefix_sum_stage4::launch);
   RUN_STAGE("10_vectorized_warp_scan", prefix_sum_stage10::launch);
+  RUN_STAGE("11_reusable_inclusive_exclusive", prefix_sum_stage11::launch);
   CUDA_CHECK(cudaFree(x));
   CUDA_CHECK(cudaFree(y));
 }

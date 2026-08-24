@@ -21,9 +21,17 @@
     { op: "Top-K", key: "topk", stage: "10_warp_kway_merge", mechanism: "warp k-way head merge", verdict: "conditional", extendedShape: { rows: 8192, cols: 1024, k: 8 }, note: "行数较少时缩短单行关键路径；默认 32768 行时通信收益消失。" },
     { op: "Top-K", key: "topk", stage: "11_shape_dispatch", mechanism: "measured shape dispatch", verdict: "conditional", note: "用 sweep 选择 serial 或 warp k-way，而非全局宣称一个版本最佳。" },
     { op: "Prefix Sum", key: "prefix_sum", stage: "10_vectorized_warp_scan", mechanism: "4 items/thread + two-level warp scan", verdict: "tradeoff", note: "完全自写的层次 scan；默认 shape 略慢于 CUB BlockScan。" },
+    { op: "Prefix Sum", key: "prefix_sum", stage: "11_reusable_inclusive_exclusive", mechanism: "generic warpScan/blockScan + explicit semantics", verdict: "tradeoff", note: "可复用模板显式返回 inclusive/exclusive；默认 shape 只比 CUB 慢约 2.5%。" },
+    { op: "Scan application", key: "scan_application", stage: "31_fused_compaction", mechanism: "predicate + BlockScan + stable scatter", verdict: "best", note: "将 flag/offset 中间数组留在寄存器/shared，单 kernel 比三段式快 6.27×。" },
+    { op: "Scan application", key: "scan_application", stage: "32_fused_radix_split", mechanism: "exclusive zero scan + stable one-bit partition", verdict: "conditional", note: "真实的一位 radix pass primitive；不冒充完整排序。" },
     { op: "Device Scan", key: "prefix_sum_device", stage: "20_device_serial", mechanism: "single-thread baseline", verdict: "baseline", extendedShape: { elements: 16777216 }, note: "新的 device-wide 边界。" },
     { op: "Device Scan", key: "prefix_sum_device", stage: "21_cub_device_scan", mechanism: "CUB decoupled look-back", verdict: "best", extendedShape: { elements: 16777216 }, note: "生产级库参照。" },
-    { op: "Device Scan", key: "prefix_sum_device", stage: "22_decoupled_lookback", mechanism: "custom decoupled look-back + acquire/release", verdict: "tradeoff", extendedShape: { elements: 16777216 }, note: "真实跨 CTA 状态协议；用于学习 memory ordering，性能不冒充 CUB。" }
+    { op: "Device Scan", key: "prefix_sum_device", stage: "22_decoupled_lookback", mechanism: "custom decoupled look-back + acquire/release", verdict: "tradeoff", extendedShape: { elements: 16777216 }, note: "真实跨 CTA 状态协议；用于学习 memory ordering，性能不冒充 CUB。" },
+    { op: "RoPE", key: "rope", stage: "02_cached_split_half2", mechanism: "GQA + explicit positions + cached split-half half2", verdict: "best", profiled: true, note: "两组旋转/thread；NCU 4.43 TB/s DRAM、2.17 eligible warps/scheduler。" },
+    { op: "INT8 quant", key: "quantization", stage: "02_per_row_half2_pack4", mechanism: "per-channel scale + register residency + pack4 store", verdict: "best", profiled: true, note: "四个 FP16 跨归约留在寄存器，同契约下比 shared/reread 阶段快 2.27×。" },
+    { op: "W8A8 GEMV", key: "quant_dp4a_gemv", stage: "11_warp_dp4a", mechanism: "warp-row IDP.4A.S8.S8 + post-reduce dequant", verdict: "best", profiled: true, note: "SASS 确认 DP4A；默认 shape 比 scalar INT8 MAC 快 4.96×。" },
+    { op: "FP8 KV", key: "quant_fp8_kv", stage: "21_warp_per_vector", mechanism: "warp max + scalar E4M3 conversion", verdict: "best", profiled: true, note: "修复 thread-per-vector 依赖链，默认 shape 快 10.6×。" },
+    { op: "FP8 KV", key: "quant_fp8_kv", stage: "22_warp_half2_fp8x2", mechanism: "half2 load + fp8x2 store", verdict: "negative", note: "同一 warp mapping 下反而慢 16.9%，保留为 vector type 负例。" }
   ];
 
   const remaining = [
@@ -33,9 +41,9 @@
     ["Softmax / Norm", "mbarrier/TMA pipeline、register/SMEM/GMEM reload 自动配置"],
     ["GEMM", "自写 CuTe UMMA 教学分解、PDL 与 fused epilogue"],
     ["Top-K", "multi-CTA radix select、index bit packing、fused Top-K softmax/sampling"],
-    ["Prefix Sum", "stream compaction、radix histogram、sampling CDF fusion"],
-    ["Inference operators", "RoPE、prefill/FlashAttention、decode/paged attention、GEMV"],
-    ["Sort / Quantization", "bitonic/radix sort、per-channel INT8、dp4a、FP8 KV cache"]
+    ["Prefix Sum", "全数组 compaction、multi-pass radix histogram、sampling CDF fusion"],
+    ["Inference operators", "prefill/FlashAttention、decode/paged attention、GEMV split-K/shape dispatch"],
+    ["Sort / Quantization", "bitonic/完整 radix sort、group-wise weight packing、FP8 attention consumer"]
   ];
 
   function sameShape(a, b) {

@@ -19,7 +19,12 @@ BINARIES = [
     "gemm_bench",
     "topk_bench",
     "prefix_sum_bench",
+    "scan_applications_bench",
     "rmsnorm_bench",
+    "rope_bench",
+    "quantization_bench",
+    "quant_dp4a_bench",
+    "quant_fp8_kv_bench",
 ]
 
 
