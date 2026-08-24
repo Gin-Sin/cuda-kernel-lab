@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="CUDA Kernel Lab 的可搜索面试能力图：对照经典 CUDA 题库，明确实测覆盖、概念覆盖与真实缺口。">
+<title>面试能力图 · CUDA Kernel Lab</title>
+<link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/practice.css"></head>
+<body class="practice-page">
+<nav><a class="brand" href="index.html">CUDA KERNEL LAB</a><div class="links"><a href="foundations.html">基础原语</a><a href="modern-kernel-map.html">现代覆盖图</a><a href="measurement.html">测量协议</a><a href="https://kkcocoa.github.io/cuda-operator-interview/">对照站点 ↗</a></div></nav>
+<main class="practice-shell">
+  <aside class="practice-rail">
+    <div class="eyebrow">CURRICULUM AUDIT</div><h1>面试能力图</h1><p>覆盖不靠“出现过关键词”判断。可执行、B300 实测、只有概念说明和完全缺失，分别标记。</p>
+    <div class="coverage-summary" id="coverage-summary"></div>
+    <div class="rail-filter" id="module-filter" aria-label="模块筛选"></div>
+  </aside>
+  <section class="practice-main">
+    <div class="practice-toolbar">
+      <input class="search-input" id="problem-search" type="search" placeholder="搜索题目、模型或机制（按 / 聚焦）" aria-label="搜索题目">
+      <button class="tool-button" id="random-problem" type="button">随机未掌握</button>
+      <div class="timer" aria-label="练习计时器"><strong id="timer-value">30:00</strong><button id="timer-toggle" type="button">开始</button><button id="timer-reset" type="button">重置</button></div>
+    </div>
+    <div class="audit-intro">
+      <div><div class="eyebrow">18 TOPICS · 9 MODULES</div><h2>广度对齐，证据标准不降级</h2><p class="lede">本页依据对照站点的 18 道主题逐项审计。本站已经更深入地覆盖了若干现代机制，但推理算子链仍不完整；红色卡片是公开缺口，不会被“参考实现”伪装成完成。</p></div>
+      <div class="audit-note"><strong>本轮已补：</strong>新增基础原语课程与完整的 Fused Residual RMSNorm（CUDA 四阶段、TileLang、PyTorch、B300 event/NCU）。RoPE、Attention/decode、GEMV、Sort、Quantization 仍保持 gap 状态，后续必须以可执行阶段进入，而不是只增加名词。</div>
+    </div>
+    <div class="panel table-wrap" style="max-width:1180px;margin:1rem auto 0"><table><thead><tr><th>优先级</th><th>缺口</th><th>为什么先做</th><th>进入“覆盖”的门槛</th></tr></thead><tbody><tr><td>P0 · 本轮完成</td><td>基础原语、ArgMax 语义、RMSNorm</td><td>是 Softmax/Attention/Top-K 的共同地基</td><td>系统讲解；RMSNorm 已有 CUDA/TileLang/PyTorch/event/NCU</td></tr><tr><td>P1</td><td>RoPE → prefill/FlashAttention → decode/paged attention → GEMV</td><td>组成完整 LLM inference hot path，且暴露 layout、online state、低并行度与 KV cache</td><td>每个算子至少 3 个受控 CUDA 阶段、两种参考实现、shape sweep</td></tr><tr><td>P2</td><td>Bitonic/Radix Sort、INT8/FP8 Quantization</td><td>补齐 sampling 与低精度链，复用 Scan/Top-K/GEMV</td><td>排序稳定性、float ordered bits、scale 粒度与误差契约进入测试</td></tr><tr><td>P3</td><td>Fused GELU、GEMM double buffer 教学中间层</td><td>当前已有搬运基础和更高级 Blackwell 终点，但中间推导仍有跳步</td><td>不能只加代码片段；需独立 stage 与 profiler 假设</td></tr></tbody></table></div>
+    <div class="problem-grid" id="problem-grid" aria-live="polite"></div>
+    <article class="practice-detail" id="practice-detail" hidden></article>
+  </section>
+</main>
+<script src="assets/interview-track.js"></script></body></html>

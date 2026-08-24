@@ -36,7 +36,7 @@
   drawRoof(calib.compute_tflops, "#55e6d1", [], "FP32 calibrated roof", 18);
   drawRoof(calib.tf32_compute_tflops, "#ffc857", [7,5], "TF32 Tensor Core roof", 33);
   drawRoof(calib.fp16_compute_tflops, "#d8a7ff", [2,4], "FP16 Tensor Core roof", 48);
-  const colors = { vector_add:"#9cff57", reduce_sum:"#ffc857", transpose:"#ff6b6b", softmax:"#8ab4ff", layernorm:"#d8a7ff", gemm:"#55e6d1", topk:"#ff9f68", prefix_sum:"#78d6ff" };
+  const colors = { vector_add:"#9cff57", reduce_sum:"#ffc857", transpose:"#ff6b6b", softmax:"#8ab4ff", layernorm:"#d8a7ff", gemm:"#55e6d1", topk:"#ff9f68", prefix_sum:"#78d6ff", rmsnorm:"#f0a6ca" };
   data.records.forEach(r => { if (!(r.ideal_ai > 0 && r.useful_tflops > 0)) return; const x=sx(r.ideal_ai),y=sy(r.useful_tflops); ctx.fillStyle=colors[r.op]||"white"; ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill(); });
   ctx.fillStyle="#9eb0aa"; ctx.fillText("Arithmetic intensity [FLOP/byte]", w/2-110,h-6); ctx.save();ctx.translate(13,h/2+60);ctx.rotate(-Math.PI/2);ctx.fillText("Useful throughput [TFLOP/s]",0,0);ctx.restore();
 })();

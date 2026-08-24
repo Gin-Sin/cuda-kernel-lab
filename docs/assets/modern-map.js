@@ -13,6 +13,7 @@
     { op: "Softmax", key: "softmax", stage: "11_cluster_wide_row", mechanism: "wide-row cluster + DSMEM", verdict: "negative", extendedShape: { rows: 1024, cols: 8192 }, note: "8192 列真实 cluster path；通信成本高于单 CTA。" },
     { op: "LayerNorm", key: "layernorm", stage: "10_welford_register_x", mechanism: "Welford + register-resident X", verdict: "tradeoff", note: "把稳定统计与少一次 X reload 合并；与不稳定 sum/sumsq 分开比较。" },
     { op: "LayerNorm", key: "layernorm", stage: "11_cluster_wide_row", mechanism: "wide-row cluster Welford", verdict: "negative", extendedShape: { rows: 1024, cols: 8192 }, note: "跨 CTA Welford 可运行，但默认 wide-row sweep 不占优。" },
+    { op: "RMSNorm", key: "rmsnorm", stage: "03_half2_register", mechanism: "fused residual + FP32 reduce + half2 + register residency", verdict: "best", profiled: true, note: "移除第二遍 X/Residual 读取；event ideal payload 4.31 TB/s，NCU actual/ideal bytes 约 1.004×。" },
     { op: "GEMM", key: "gemm", stage: "10_persistent_cta", mechanism: "persistent tile scheduler", verdict: "negative", note: "保留 FP32 CUDA-core contract；调度开销未被 tile 数摊薄。" },
     { op: "GEMM", key: "gemm", stage: "11_wmma_tf32_tensor_core", mechanism: "WMMA TF32", verdict: "negative", note: "Tensor Core 入门负例：没有 shared reuse，不能靠指令名称获得性能。" },
     { op: "GEMM", key: "gemm", stage: "12_wmma_shared_reuse", mechanism: "WMMA + 64×64 shared reuse", verdict: "best-classic", note: "同一 TF32/FP32-accumulate 边界下修复复用，成为经典 track 最快点。" },
@@ -32,7 +33,9 @@
     ["Softmax / Norm", "mbarrier/TMA pipeline、register/SMEM/GMEM reload 自动配置"],
     ["GEMM", "自写 CuTe UMMA 教学分解、PDL 与 fused epilogue"],
     ["Top-K", "multi-CTA radix select、index bit packing、fused Top-K softmax/sampling"],
-    ["Prefix Sum", "stream compaction、radix histogram、sampling CDF fusion"]
+    ["Prefix Sum", "stream compaction、radix histogram、sampling CDF fusion"],
+    ["Inference operators", "RoPE、prefill/FlashAttention、decode/paged attention、GEMV"],
+    ["Sort / Quantization", "bitonic/radix sort、per-channel INT8、dp4a、FP8 KV cache"]
   ];
 
   function sameShape(a, b) {

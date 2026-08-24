@@ -19,6 +19,7 @@ BINARIES = [
     "gemm_bench",
     "topk_bench",
     "prefix_sum_bench",
+    "rmsnorm_bench",
 ]
 
 

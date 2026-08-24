@@ -94,6 +94,28 @@
       "eligible_warps_per_scheduler": 1.66,
       "achieved_occupancy_pct": 89.25
     },
+    "rmsnorm_half2_register": {
+      "boundary": "fused residual RMSNorm, FP16 input/output/gamma, FP32 accumulate, kernel-only hot",
+      "shape_profiled": "32768x1024",
+      "ncu_duration_us": 92.288,
+      "dram_tbytes_s": 2.919207,
+      "dram_pct": 38.08,
+      "compute_memory_throughput_pct": 62.56,
+      "l2_hit_rate_pct": 26.05,
+      "actual_dram_bytes_derived_from_rate_duration": 269407776,
+      "ideal_compulsory_bytes": 268437504,
+      "traffic_amplification": 1.00361,
+      "active_warps_per_scheduler": 14.34,
+      "eligible_warps_per_scheduler": 2.417564,
+      "achieved_occupancy_pct": 89.62,
+      "warp_cycles_per_issued_instruction": 19.125415,
+      "long_scoreboard_per_issue_active": 7.269194,
+      "barrier_stall_per_issue_active": 2.740742,
+      "registers_per_thread": 21,
+      "static_shared_bytes_per_block": 32,
+      "full_report": "results/raw/rmsnorm_half2_register.ncu-rep",
+      "note": "Event median is 62.304 us; NCU replay duration is profiler-only. Actual bytes are derived from DRAM rate times NCU duration under cache-control none."
+    },
     "gemm_float4": {
       "ncu_duration_us": 171.97,
       "dram_pct": 0.00,

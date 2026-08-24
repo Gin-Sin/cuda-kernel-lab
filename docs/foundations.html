@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="CUDA 性能工程基础：地址映射、合并访问、shared bank、warp collectives、ArgMax 语义、同步与正确性。">
+<title>基础模型与可复用原语 · CUDA Kernel Lab</title><link rel="stylesheet" href="assets/style.css"></head><body>
+<nav><a class="brand" href="index.html">CUDA KERNEL LAB</a><div class="links"><a href="#workflow">诊断流程</a><a href="#address">地址映射</a><a href="#collectives">Collectives</a><a href="#argmax">ArgMax</a><a href="#correctness">正确性</a><a href="interview-track.html">面试能力图</a></div></nav>
+<div class="wrap"><div class="breadcrumbs"><a href="index.html">HOME</a> / FOUNDATIONS</div>
+<header class="doc-hero"><div class="eyebrow">FOUNDATION · FROM MODEL TO COUNTER</div><h1>先建立模型，再写优化</h1><p class="lede">这一章补齐各算子教程原先默认读者已经掌握的地基：坐标与地址、warp mask、单位元、同步边界、数值语义和 profiler 证据。它们决定一段“看起来很快”的 CUDA 是否真的正确。</p></header>
+<div class="article"><aside class="toc"><a href="#workflow">六步诊断</a><a href="#address">坐标/地址</a><a href="#vector">向量化</a><a href="#banks">Bank / swizzle</a><a href="#collectives">Warp/Block 原语</a><a href="#argmax">ArgMax</a><a href="#sync">同步层级</a><a href="#correctness">正确性矩阵</a><a href="#profiling">验证阶梯</a></aside><main>
+<section id="workflow"><h2>同一套六步法适用于所有 kernel</h2><div class="stage"><div class="tag">1 · CONTRACT</div><div><h3>先冻结语义边界</h3><p>shape、layout、dtype、累加精度、输出顺序、NaN/tie 规则、是否融合以及计时边界都要写清。改变这些条件，就是新实验，不是旧阶段的免费加速。</p></div></div><div class="stage"><div class="tag">2 · LOWER BOUND</div><div><h3>分别记 useful work 与 compulsory bytes</h3><p>不要把源码里的 load 次数当作 HBM bytes，也不要把 cache hit 当作字节消失。先写唯一输入输出的下界，再由 NCU 记录 actual DRAM/L2/shared traffic。</p></div></div><div class="stage"><div class="tag">3 · ROOFLINE</div><div><h3>定位上限，不提前宣布瓶颈</h3><p><code>min(compute roof, AI×bandwidth roof)</code> 只给上限。低 AI 但带宽远未饱和时，行动瓶颈仍可能是并发、交易利用率、同步或指令 issue。</p></div></div><div class="stage"><div class="tag">4 · LITTLE</div><div><h3>估算要隐藏的在途工作</h3><p><code>in-flight ≈ latency × target throughput</code>。把它分别用于 HBM 请求、exp/FMA 依赖链与流水 stage；occupancy 是 resident 上限，不是 eligible work 的保证。</p></div></div><div class="stage"><div class="tag">5 · RED–BLUE</div><div><h3>决定中间量应停在哪里</h3><p>把 HBM/L2 看作 blue pebble，把 register/shared 看作 red pebble。优化通常是在容量、重算和通信之间选择：例如 Softmax 缓存输入、GEMM 复用 tile、Scan 保存树节点。</p></div></div><div class="stage"><div class="tag">6 · CONFIRM</div><div><h3>吞吐 counter + 机制 counter 闭环</h3><p>至少一项结果证据（时延、带宽、pipe utilization）和一项机制证据（sectors、bank conflicts、eligible warps、stall、registers）同向变化。</p></div></div></section>
+<section id="address"><h2>坐标不是地址：先画逻辑 tile</h2><p>二维 grid 中，<code>blockIdx.x/y</code> 只是“当前 CTA 负责哪个输入 tile”的坐标。对输入 tile <code>(by,bx)</code>，转置后的输出 tile 坐标必然是 <code>(bx,by)</code>。因此写回时交换 block 坐标，而 thread.x 仍负责输出连续列，才能同时保持 global store 合并。</p><pre><code>// input tile origin:  row = by*T, col = bx*T
+int in_col  = blockIdx.x * T + threadIdx.x;
+int in_row  = blockIdx.y * T + threadIdx.y;
+
+// output tile origin is transposed: row' = bx*T, col' = by*T
+int out_col = blockIdx.y * T + threadIdx.x;
+int out_row = blockIdx.x * T + threadIdx.y;</code></pre><p>若把写回写成 <code>out_col=blockIdx.y*T+threadIdx.y</code>，数学上可能通过再交换别的下标补救，但同一 warp 的 <code>threadIdx.x</code> 将不再扫描连续输出列，合并写会丢失。优化的映射要同时满足数学坐标和 warp 地址两个约束。</p></section>
+<section id="vector"><h2>合并访问、向量化与 tail 是三件事</h2><p>warp 的相邻 lane 访问连续地址决定 transaction 利用率；<code>float4</code> 决定每线程指令宽度，不能修复跨行 stride。向量化前必须验证起始地址 16B 对齐、每行 pitch 保持对齐、主循环长度可整除，并提供标量 tail。<code>cudaMalloc</code> 对齐只保证 base pointer，不自动保证任意切片偏移。</p><div class="formula">transaction efficiency = requested bytes / transferred sectors<br>instruction width ≠ transaction width ≠ compulsory bytes</div></section>
+<section id="banks"><h2>Bank conflict 与 XOR swizzle</h2><p>FP32、32 banks 的简化模型是 <code>bank=(row×stride+col) mod 32</code>。转置读 <code>tile[tx][ty]</code> 时，stride=32 让所有 lane 落到同一 bank；stride=33 让 bank 随 tx 递增。XOR swizzle 使用 <code>physical_col=logical_col XOR row</code>，在 32×32 footprint 内构造双射，读写两侧必须使用同一映射。</p><div class="callout"><strong>不能机械套用：</strong>padding 只增加少量 shared footprint，XOR 增加地址运算并改变布局组合性；谁更快由架构、数据类型和后续 consumer 决定。</div></section>
+<section id="collectives"><h2>Warp / Block collectives：接口必须写明结果在哪</h2><pre><code>__device__ float warp_sum_lane0(float x, unsigned mask) {
+  for (int d = 16; d; d >>= 1)
+    x += __shfl_down_sync(mask, x, d);
+  return x; // 只有参与子组的最低 lane 有完整结果
+}
+
+__device__ float block_sum_broadcast(float x) {
+  __shared__ float warp_total[32];
+  int lane = threadIdx.x & 31, wid = threadIdx.x >> 5;
+  x = warp_sum_lane0(x, __activemask());
+  if (lane == 0) warp_total[wid] = x;
+  __syncthreads();
+  float total = threadIdx.x < (blockDim.x + 31) / 32
+                  ? warp_total[lane] : 0.0f;
+  if (wid == 0) total = warp_sum_lane0(total, __activemask());
+  if (threadIdx.x == 0) warp_total[0] = total;
+  __syncthreads();
+  return warp_total[0]; // 全 block 可用
+}</code></pre><p><code>0xffffffff</code> 只适用于 32 个 lane 都到达 collective 的路径。partial warp、条件分支和 cooperative group 需要匹配参与者的 mask。第二次复用 shared scratch 前还要确认所有 consumer 已经读完，单个 barrier 不能同时保护两个不同阶段。</p></section>
+<section id="argmax"><h2>ArgMax 的性能问题先从语义开始</h2><pre><code>struct Pair { float value; int index; };
+__device__ Pair better(Pair a, Pair b) {
+  // 约定：更大值优先；相同值取更小下标
+  if (b.value > a.value ||
+      (b.value == a.value && b.index < a.index)) return b;
+  return a;
+}
+Pair identity{-INFINITY, INT_MAX};</code></pre><p>单位元不能用 0，否则全负输入错误。NaN 策略必须显式决定：忽略、传播还是把 NaN 视为最大；<code>fmaxf</code> 的默认行为不等于业务契约。原子合并还会引入非确定顺序；若把 value/index 打包到 64 bit，编码必须同时保持浮点顺序和 tie-break。</p></section>
+<section id="sync"><h2>同步层级决定算法边界</h2><div class="table-wrap"><table><thead><tr><th>层级</th><th>机制</th><th>常见失败</th></tr></thead><tbody><tr><td>lane</td><td>register / instruction dependency</td><td>长依赖链、低 ILP</td></tr><tr><td>warp</td><td>shuffle / syncwarp</td><td>错误 mask、发散路径</td></tr><tr><td>CTA</td><td>shared + syncthreads</td><td>条件 return、RAW/WAR、barrier stall</td></tr><tr><td>cluster</td><td>DSMEM + cluster sync</td><td>grid 太小、lifetime 协议</td></tr><tr><td>device</td><td>kernel boundary / atomics / look-back</td><td>内存序、死锁、调度假设</td></tr></tbody></table></div><p>device-wide scan 的 decoupled look-back 必须动态领取 tile；若直接把逻辑依赖绑定到 <code>blockIdx.x</code>，后继 CTA 可能占满资源并等待尚未调度的前驱，形成调度死锁。状态发布/观察需要 device-scope release/acquire。</p></section>
+<section id="correctness"><h2>每个优化阶段都跑同一份 adversarial matrix</h2><div class="table-wrap"><table><thead><tr><th>维度</th><th>至少包含</th><th>捕获的问题</th></tr></thead><tbody><tr><td>Shape</td><td>0/1、非 warp 整数倍、非 tile 整数倍、窄/宽行</td><td>越界、错误 mask、fallback</td></tr><tr><td>Alignment</td><td>aligned base、带 offset slice、奇数 pitch</td><td>非法 vector load、misalignment</td></tr><tr><td>Values</td><td>全负、全相同、极值、NaN/Inf、零方差</td><td>单位元、tie、数值稳定性</td></tr><tr><td>Concurrency</td><td>重复数千次、随机调度、不同 grid</td><td>race、缺 barrier、内存序</td></tr><tr><td>Precision</td><td>FP64/框架参考、绝对+相对误差、ULP/任务指标</td><td>错误放宽容差、累加精度</td></tr></tbody></table></div><p>先过 Compute Sanitizer 的 memcheck/synccheck/racecheck，再谈性能；正确性只抽查前几行适合快速 benchmark，不替代完整 CI sweep。</p></section>
+<section id="profiling"><h2>验证阶梯：不要一上来就收集所有 metric</h2><ol><li>无 profiler 的 CUDA event median/p10/p90，确认回归可复现。</li><li>独立微基准校准 HBM、FP32、Tensor Core ceiling。</li><li>NCU 先看 Speed of Light 与 Memory Workload，确认大方向。</li><li>根据假设只加一组机制 metric：sectors/bank/warp stall/register。</li><li>必要时下钻 Source/PTX/SASS，确认指令真的生成。</li><li>用 Nsight Systems 检查 launch gap、同步与多 kernel overlap；它不替代 kernel 内分析。</li></ol><p>完整命令与字段见<a href="measurement.html">测量协议</a>。</p></section>
+</main></div></div><footer><div class="wrap">基础模型不是背诵表；每个结论都要回到明确契约、量纲和可反驳证据。</div></footer></body></html>
