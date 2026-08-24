@@ -3,6 +3,7 @@
 #include "stages/01_grid_stride.cuh"
 #include "stages/02_float4.cuh"
 #include "stages/03_float4_ilp.cuh"
+#include "stages/10_cp_async_negative.cuh"
 
 int main(int argc, char** argv) {
   lab::print_device();
@@ -34,6 +35,7 @@ int main(int argc, char** argv) {
   RUN_STAGE("01_grid_stride", vector_add_stage1::launch);
   RUN_STAGE("02_float4", vector_add_stage2::launch);
   RUN_STAGE("03_float4_ilp4", vector_add_stage3::launch);
+  RUN_STAGE("10_cp_async_shared_negative", vector_add_stage10::launch);
 
   CUDA_CHECK(cudaFree(a));
   CUDA_CHECK(cudaFree(b));

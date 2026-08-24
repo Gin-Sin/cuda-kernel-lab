@@ -1,15 +1,99 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Transpose · CUDA Kernel Lab</title><link rel="stylesheet" href="../../docs/assets/style.css"></head><body>
-<nav><a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a><div class="links"><a href="#stages">阶段</a><a href="#roofline">Byte Roof</a><a href="#banks">Bank</a><a href="#profile">验证</a></div></nav>
-<div class="wrap"><div class="breadcrumbs"><a href="../../docs/index.html">HOME</a> / 03_TRANSPOSE</div><header class="doc-hero"><div class="eyebrow">03 · Coalescing / bank conflicts</div><h1>Matrix Transpose</h1><p class="lede">数学工作为零的算子提醒我们：经典 FLOP Roofline 并非万能。这里应使用 byte throughput ceiling 与内存层次证据。</p><div class="chips"><span class="chip">8192 × 8192</span><span class="chip">FP32</span><span class="chip">32 × 32 tile</span></div></header>
-<div class="article"><aside class="toc"><a href="#model">问题模型</a><a href="#stages">优化阶段</a><a href="#roofline">Byte Roofline</a><a href="#banks">Bank conflict</a><a href="#profile">NCU 假设</a></aside><main>
-<section id="model"><h2>问题与边界</h2><p>读取 M×N 个 FP32 并写出相同数量。没有合理 FLOP 计数，因此 <code>AI=0</code>，不能把点硬塞进 FLOP/s 图。</p><div class="formula">B_ideal = 2 × 4MN bytes · P_byte = B_ideal / latency</div></section>
-<section id="stages"><h2>受控优化阶段</h2>
-<div class="stage"><div class="tag">00_naive</div><div><h3>合并读，跨行写</h3><p>输入读取连续，但一个 warp 的输出地址间隔为整行 stride，产生大量 memory transactions。</p></div></div>
-<div class="stage"><div class="tag">01_shared32</div><div><h3>shared tile 重排</h3><p>先合并读入 tile，再交换 block 坐标进行合并写。代价是 shared memory 和一个 barrier。</p></div></div>
-<div class="stage"><div class="tag">02_shared33</div><div><h3>+1 padding</h3><p>将 shared row stride 从 32 改为 33，使转置读取映射到不同 bank，避免 32-way bank conflict。</p></div></div>
-</section>
-<div class="callout"><strong>B300 实测：</strong> 00→02 从 0.4360 ms 降到 0.1107 ms（3.94×），达到 copy byte roof 的 71.55%。NCU shared-load bank conflicts 从 66,024,182 降到 254,708（约 259×），eligible warps 从 0.52 升到 3.93。</div>
-<section id="roofline"><h2>用 Byte Roofline，而不是虚构 FLOPs</h2><p>横轴不再需要 AI；直接比较 effective payload GB/s 与独立 copy roof。transpose 有一次读和一次写，最相关的校准应匹配 read/write mix。若 02 接近该 roof，剩余优化空间主要来自更好的 cache policy 或与相邻算子融合。</p><div class="formula">η_byte = (8MN / median_time) / BW_copy_calibrated</div></section>
-<section id="banks"><h2>为什么 32×33 有效</h2><p>对 32-bank shared memory，<code>tile[tx][ty]</code> 在 stride=32 时，同一 warp 的地址落到相同 bank；stride=33 后 bank index 每线程递增 1。padding 增加约 3.1% shared footprint，换取冲突消除。</p><div class="callout"><strong>不要只凭规则：</strong> 新架构的 bank、broadcast 与编译映射可能变化。必须比较 shared conflict counter、barrier stall 和时延。</div></section>
-<section id="profile"><h2>Profiler 证据链</h2><p>00 应表现为高 global store sectors/request；01 该指标改善但 shared bank conflict 高；02 应同时降低 shared conflict/serialization 与时延。如果只有时延变而 counter 不变，解释保持 provisional。</p></section>
-</main></div></div><footer><div class="wrap"><a href="../02_reduce_sum/tutorial.html">← Reduce Sum</a> · <a href="../04_softmax/tutorial.html">Softmax →</a></div></footer></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="通过预测、局部改码与 B300 实测证据，学习 CUDA Matrix Transpose 的合并访存、padding、XOR swizzle 与 cp.async。">
+  <title>Transpose 交互实验 · CUDA Kernel Lab</title>
+  <link rel="stylesheet" href="../../docs/assets/style.css">
+  <link rel="stylesheet" href="../../docs/assets/transpose-lab.css">
+</head>
+<body class="lab-page">
+  <nav class="lab-topbar" aria-label="主导航">
+    <a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a>
+    <div class="lab-top-meta">
+      <span class="evidence-label observed">B300 实测回放</span>
+      <span id="course-progress" aria-live="polite">0 / 5 阶段</span>
+      <button class="quiet-button" id="reset-progress" type="button">重置进度</button>
+    </div>
+  </nav>
+
+  <main class="lab-layout">
+    <aside class="lesson-rail" aria-label="课程阶段">
+      <a class="back-link" href="../../docs/index.html">← 返回课程</a>
+      <div class="rail-kicker">03 / TRANSPOSE</div>
+      <h1>矩阵转置</h1>
+      <p>从跨行写到 shared tile，比较 padding 与 XOR swizzle，再检验 cp.async 是否能隐藏搬运。</p>
+      <div class="stage-list" id="stage-list" role="list">
+        <button class="stage-button is-active" type="button" data-stage="0" aria-current="step">
+          <span>00</span><strong>Baseline</strong><small>定位跨行写</small>
+        </button>
+        <button class="stage-button" type="button" data-stage="1">
+          <span>01</span><strong>Shared tile</strong><small>重排访存</small>
+        </button>
+        <button class="stage-button" type="button" data-stage="2">
+          <span>02</span><strong>Padding</strong><small>消除 bank conflict</small>
+        </button>
+        <button class="stage-button" type="button" data-stage="3">
+          <span>03</span><strong>XOR swizzle</strong><small>保留 32×32 footprint</small>
+        </button>
+        <button class="stage-button" type="button" data-stage="4">
+          <span>10</span><strong>cp.async</strong><small>异步搬运实验</small>
+        </button>
+      </div>
+      <div class="rail-note">
+        <span class="evidence-label measured">边界</span>
+        <strong>8192 × 8192 · FP32</strong>
+        <small>kernel-only hot · CUDA event median</small>
+        <small><a href="../../results/b300.json">event JSON</a> · <a href="../../results/ncu_summary.json">NCU JSON</a></small>
+      </div>
+    </aside>
+
+    <section class="lab-workbench" aria-labelledby="lesson-title">
+      <header class="lesson-header">
+        <div>
+          <div class="eyebrow" id="lesson-kicker">STAGE 00 · OBSERVE</div>
+          <h2 id="lesson-title">先判断：慢在哪里？</h2>
+          <p id="lesson-summary">同一个 warp 连续读取输入，却把结果写到相隔 8192 个 float 的地址。先不要看结果，建立访存假设。</p>
+        </div>
+        <div class="stage-status" id="stage-status">进行中</div>
+      </header>
+
+      <div class="phase-tabs" id="phase-tabs" role="tablist" aria-label="实验步骤">
+        <button type="button" role="tab" aria-selected="true" data-phase="observe">1 观察</button>
+        <button type="button" role="tab" aria-selected="false" data-phase="predict">2 预测</button>
+        <button type="button" role="tab" aria-selected="false" data-phase="patch">3 改码</button>
+        <button type="button" role="tab" aria-selected="false" data-phase="evidence">4 证据</button>
+        <button type="button" role="tab" aria-selected="false" data-phase="explain">5 复盘</button>
+      </div>
+
+      <div class="workbench-grid">
+        <article class="primary-surface" id="primary-surface" aria-live="polite"></article>
+
+        <aside class="reasoning-notebook" aria-labelledby="notebook-title">
+          <div class="notebook-head">
+            <span>REASONING NOTEBOOK</span>
+            <span class="evidence-label model">模型</span>
+          </div>
+          <h3 id="notebook-title">本阶段要回答</h3>
+          <div id="notebook-content"></div>
+          <div class="legend">
+            <span><i class="dot observed-dot"></i>实测</span>
+            <span><i class="dot derived-dot"></i>派生</span>
+            <span><i class="dot model-dot"></i>模型</span>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="lesson-actions">
+        <button class="secondary-button" id="prev-action" type="button">上一步</button>
+        <div id="action-feedback" role="status" aria-live="polite"></div>
+        <button class="primary-button" id="next-action" type="button">作出预测 →</button>
+      </footer>
+    </section>
+  </main>
+
+  <script src="../../docs/data/results.js"></script>
+  <script src="interactive.js"></script>
+</body>
+</html>

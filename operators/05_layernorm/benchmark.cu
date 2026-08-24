@@ -3,6 +3,9 @@
 #include "stages/01_block_sumsq.cuh"
 #include "stages/02_welford.cuh"
 #include "stages/03_float4_shuffle.cuh"
+#include "stages/04_register_resident.cuh"
+#include "stages/10_welford_register.cuh"
+#include "stages/11_cluster_wide_row.cuh"
 
 bool validate_layernorm(const float* x, const float* g, const float* b, const float* y,
                         int rows, int cols, float eps) {
@@ -51,5 +54,8 @@ int main(int argc, char** argv) {
   RUN_STAGE("01_block_sumsq", layernorm_stage1::launch);
   RUN_STAGE("02_welford", layernorm_stage2::launch);
   RUN_STAGE("03_float4_shuffle", layernorm_stage3::launch);
+  RUN_STAGE("04_register_resident_x", layernorm_stage4::launch);
+  RUN_STAGE("10_welford_register_x", layernorm_stage10::launch);
+  RUN_STAGE("11_cluster_wide_row", layernorm_stage11::launch);
   CUDA_CHECK(cudaFree(x)); CUDA_CHECK(cudaFree(g)); CUDA_CHECK(cudaFree(b)); CUDA_CHECK(cudaFree(y));
 }

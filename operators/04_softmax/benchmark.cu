@@ -3,6 +3,9 @@
 #include "stages/01_block_reduction.cuh"
 #include "stages/02_warp_per_row.cuh"
 #include "stages/03_register_cache.cuh"
+#include "stages/04_online_pair.cuh"
+#include "stages/10_online_float4.cuh"
+#include "stages/11_cluster_wide_row.cuh"
 
 bool validate_softmax(const float* x, const float* y, int rows, int cols) {
   const int check_rows = std::min(rows, 4);
@@ -43,5 +46,8 @@ int main(int argc, char** argv) {
   RUN_STAGE("01_block_shared", softmax_stage1::launch);
   RUN_STAGE("02_warp_per_row", softmax_stage2::launch);
   RUN_STAGE("03_register_cache", softmax_stage3::launch);
+  RUN_STAGE("04_online_pair_reduce", softmax_stage4::launch);
+  RUN_STAGE("10_online_float4", softmax_stage10::launch);
+  RUN_STAGE("11_cluster_wide_row", softmax_stage11::launch);
   CUDA_CHECK(cudaFree(x)); CUDA_CHECK(cudaFree(y));
 }

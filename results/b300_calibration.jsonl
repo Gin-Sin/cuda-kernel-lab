@@ -1,2 +1,4 @@
-{"calibration":"hbm_copy","median_ms":0.316800,"p10_ms":0.316192,"p90_ms":0.317450,"working_set_bytes":2147483648,"traffic_bytes":2147483648,"blocks":65535,"sustained_gbps":6778.673}
-{"calibration":"fp32_cublas_pedantic","median_ms":16.045296,"p10_ms":16.037060,"p90_ms":16.056784,"flops":1099511627776,"sustained_tflops":68.525482,"fma_flops":2}
+{"calibration":"hbm_copy","median_ms":0.316032,"p10_ms":0.315456,"p90_ms":0.317123,"working_set_bytes":2147483648,"traffic_bytes":2147483648,"blocks":65535,"sustained_gbps":6795.146}
+{"calibration":"fp32_cublas_pedantic","median_ms":16.047360,"p10_ms":16.036914,"p90_ms":16.050115,"flops":1099511627776,"sustained_tflops":68.516666,"fma_flops":2}
+{"calibration":"tf32_cublas_tensorop","median_ms":1.161744,"p10_ms":1.157670,"p90_ms":1.165523,"flops":1099511627776,"sustained_tflops":946.431941,"fma_flops":2}
+{"calibration":"fp16_cublas_tensorop","median_ms":0.557168,"p10_ms":0.554982,"p90_ms":0.559139,"flops":1099511627776,"sustained_tflops":1973.393434,"fma_flops":2}

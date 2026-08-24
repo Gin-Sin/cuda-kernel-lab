@@ -43,6 +43,32 @@
       "warp_cycles_per_issued_instruction": 17.55,
       "shared_load_bank_conflicts": 254708
     },
+    "transpose_padding_fresh": {
+      "ncu_duration_us": 137.504,
+      "dram_tbytes_s": 3.918087968350012,
+      "actual_dram_bytes_derived_from_rate_duration": 538752768,
+      "eligible_warps_per_scheduler": 3.982770073518035,
+      "warp_cycles_per_issued_instruction": 17.63107552639274,
+      "shared_load_bank_conflicts": 252931,
+      "shared_store_bank_conflicts": 125849,
+      "registers_per_thread": 28,
+      "static_shared_bytes_per_block": 4224,
+      "full_report": "results/raw/transpose_padding_fresh.ncu-rep",
+      "bank_report": "results/raw/transpose_padding_bank_fresh.ncu-rep"
+    },
+    "transpose_xor_swizzle": {
+      "ncu_duration_us": 148.768,
+      "dram_tbytes_s": 3.623674768767477,
+      "actual_dram_bytes_derived_from_rate_duration": 539086848,
+      "eligible_warps_per_scheduler": 4.672961401731973,
+      "warp_cycles_per_issued_instruction": 16.66166052947173,
+      "shared_load_bank_conflicts": 164173,
+      "shared_store_bank_conflicts": 108037,
+      "registers_per_thread": 26,
+      "static_shared_bytes_per_block": 4096,
+      "full_report": "results/raw/transpose_xor_swizzle.ncu-rep",
+      "bank_report": "results/raw/transpose_xor_bank.ncu-rep"
+    },
     "reduce_float4_partial": {
       "ncu_duration_us": 8.38,
       "dram_pct": 0.80,
@@ -77,8 +103,64 @@
       "eligible_warps_per_scheduler": 0.73,
       "active_warps_per_scheduler": 3.62,
       "achieved_occupancy_pct": 22.63
+    },
+    "transpose_cp_async_padded": {
+      "ncu_duration_us": 122.944,
+      "compute_memory_throughput_pct": 57.8939852505378,
+      "sm_throughput_pct": 51.36277559819498,
+      "l2_throughput_pct": 32.98851695334661,
+      "active_warps_pct": 87.51153104121028,
+      "eligible_warps_per_scheduler": 1.6816136198122271,
+      "issue_active_per_cycle": 0.5369776822433721,
+      "waves_per_sm": 55.351351351351354,
+      "registers_per_thread": 24,
+      "shared_bytes_per_block": 5248,
+      "sass_mechanism": "LDGSTS.E",
+      "full_report": "results/raw/transpose_cp_async.ncu-rep",
+      "note": "The mechanism is cp.async in source/SASS; this capture supplies throughput and scheduler evidence. NCU replay duration is not the event timing."
+    },
+    "reduce_cluster_dsmem": {
+      "ncu_duration_us": 145.856,
+      "compute_memory_throughput_pct": 0.6448072654160812,
+      "sm_throughput_pct": 0.42242717882642994,
+      "l2_throughput_pct": 0.6451092659639656,
+      "active_warps_pct": 12.516094516056503,
+      "eligible_warps_per_scheduler": 0.08197388698699362,
+      "issue_active_per_cycle": 0.08043804142699822,
+      "waves_per_sm": 0.006756756756756757,
+      "registers_per_thread": 22,
+      "shared_bytes_per_block": 1060,
+      "cluster_ctas": 8,
+      "sass_mechanisms": ["UCGABAR_ARV", "UCGABAR_WAIT", "CGAERRBAR"],
+      "full_report": "results/raw/reduce_cluster_dsmem.ncu-rep",
+      "note": "DSMEM removes the second launch and global partial buffer, but an eight-CTA grid exposes only 0.0068 waves/SM on 148 SMs."
+    },
+    "gemm_blackwell_tma_umma": {
+      "boundary": "FP16 input/output, FP32 accumulate, kernel-only hot",
+      "shape_profiled": "4096x4096x4096",
+      "ncu_duration_us": 142.592,
+      "compute_memory_throughput_pct": 57.87291077053046,
+      "sm_throughput_pct": 77.86301441435988,
+      "tensor_pipe_pct": 77.16377984234084,
+      "tma_pipe_pct": 1.3023065680216843,
+      "tma_instruction_pct": 0.6617869111272536,
+      "tmem_instruction_pct": 0.03767762687614299,
+      "l2_throughput_pct": 41.54103994316777,
+      "active_warps_pct": 9.785635302361111,
+      "eligible_warps_per_scheduler": 0.09365703456862703,
+      "issue_active_per_cycle": 0.0895620009854656,
+      "waves_per_sm": 6.918918918918919,
+      "registers_per_thread": 95,
+      "shared_bytes_per_block": 232448,
+      "sass_mechanisms": [
+        "UTMALDG.3D.MULTICAST.2CTA",
+        "UTCHMMA.2CTA",
+        "LDTM.16dp256bit.x4",
+        "UTMASTG.3D"
+      ],
+      "full_report": "results/raw/gemm_blackwell_modern.ncu-rep",
+      "note": "VeloQ extraction confirms TMA multicast/load/store, two-CTA UMMA and TMEM loads. NCU reports Tensor as the highest-utilized pipeline."
     }
   },
   "note": "NCU durations are profiler-only and are not used for the unprofiled useful-throughput points. Raw .ncu-rep files are regenerated locally under results/raw/."
 }
-

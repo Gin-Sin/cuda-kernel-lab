@@ -3,6 +3,7 @@
 #include "stages/01_interleaved_shared.cuh"
 #include "stages/02_sequential_shared.cuh"
 #include "stages/03_vectorized_shuffle.cuh"
+#include "stages/10_cluster_dsmem.cuh"
 
 __global__ void fill_ones(float* x, size_t n) {
   for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n;
@@ -44,6 +45,8 @@ int main(int argc, char** argv) {
   RUN_STAGE("02_sequential_shared", reduce_stage2::launch, blocks, staged_bytes, 10, 50);
   const double vector_bytes = n * 4.0 + vector_blocks * 8.0 + 4.0;
   RUN_STAGE("03_float4_shuffle", reduce_stage3::launch, vector_blocks, vector_bytes, 20, 100);
+  RUN_STAGE("10_cluster_dsmem_single_launch", reduce_stage10::launch,
+            reduce_stage10::kClusterBlocks, n * 4.0 + 4.0, 20, 100);
 
   CUDA_CHECK(cudaFree(x)); CUDA_CHECK(cudaFree(partial)); CUDA_CHECK(cudaFree(out));
 }

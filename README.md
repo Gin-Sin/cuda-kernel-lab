@@ -2,16 +2,18 @@
 
 一个面向性能工程的 CUDA 经典题教程仓库。它借鉴 LeetGPU 的练习形式，但把重点放在“为什么更快”：每个算子都保留多个可单独测量的 CUDA 优化阶段、一个 TileLang 实现、一个 PyTorch 参考实现，以及一份中文 HTML 分析文档。
 
-## 首批算子
+## 算子课程
 
 | 目录 | 核心问题 | 优化主线 |
 |---|---|---|
-| `01_vector_add` | 向量加 | 合并访问 → `float4` → grid-stride + ILP |
-| `02_reduce_sum` | 求和规约 | 原子争用 → shared tree → warp shuffle → 向量化 |
-| `03_transpose` | 矩阵转置 | 非合并写 → shared tile → padding 消除 bank conflict |
-| `04_softmax` | 行 Softmax | 串行行处理 → block reduction → warp → 寄存器缓存 |
-| `05_layernorm` | LayerNorm | 多遍统计 → block reduction → Welford → 向量化融合 |
-| `06_gemm` | SGEMM | 每元素全局访存 → shared tiling → register tiling |
+| `01_vector_add` | 向量加 | 合并访问 → `float4` / ILP → `cp.async` 负对照 |
+| `02_reduce_sum` | 求和规约 | shared / shuffle → 两阶段规约 → cluster / DSMEM 单 launch |
+| `03_transpose` | 矩阵转置 | shared tile → padding / XOR swizzle → `cp.async` |
+| `04_softmax` | 行 Softmax | register cache → online pair / 128-bit I/O → wide-row cluster |
+| `05_layernorm` | LayerNorm | sum/sumsq / Welford → register reload → cluster Welford |
+| `06_gemm` | GEMM | FP32 tiling → WMMA → Blackwell 2-SM TMA / UMMA / TMEM |
+| `07_topk` | Row Top-K | register/radix 对照 → warp k-way merge → shape dispatch |
+| `08_prefix_sum` | Row + Device Prefix | warp/CUB block scan → device-wide decoupled look-back |
 
 ## 快速开始
 
@@ -19,6 +21,7 @@
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=native
 cmake --build build -j
 python tools/run_all.py --build-dir build --output results/b300.json
+python tools/run_extended.py
 python tools/roofline.py results/b300.json --hbm-gbps <实测值> --compute-tflops <实测值>
 ```
 
@@ -32,7 +35,14 @@ python operators/04_softmax/pytorch_impl.py
 python operators/04_softmax/tilelang_impl.py
 ```
 
-直接打开 [`docs/index.html`](docs/index.html) 阅读教程。站点是无构建依赖的静态 HTML，便于在离线 GPU 机器上查看。当前 B300 的六段式分析见 [`docs/b300-report.html`](docs/b300-report.html)。
+直接打开 [`docs/index.html`](docs/index.html) 阅读教程。Transpose 提供“预测 → 局部改码 → B300 实测回放 → 因果复盘”的交互实验，覆盖 padding、XOR swizzle 与 `cp.async`。[`docs/modern-kernel-map.html`](docs/modern-kernel-map.html) 可按 NCU 闭环、竞争力与负结果筛选真实现代阶段，并交互查看 Top-K shape dispatch。学习进度仅保存在浏览器本地。
+
+推荐在仓库根目录启动静态服务器，以便浏览器稳定保存学习进度：
+
+```bash
+python3 -m http.server 8765
+# 打开 http://127.0.0.1:8765/operators/03_transpose/tutorial.html
+```
 
 ## 统一测量协议
 
@@ -48,7 +58,7 @@ python operators/04_softmax/tilelang_impl.py
 ## 约定
 
 - FMA = 2 FLOPs。
-- CUDA benchmark 默认 FP32；GEMM 的 TileLang 版本使用 FP16 输入、FP32 累加以展示 Tensor Core 路径，文档中单独标注，不能与 SGEMM 点直接比较。
+- CUDA benchmark 主边界默认 FP32。GEMM 的 WMMA track 使用 TF32 input / FP32 accumulate；Blackwell track 使用 FP16 input/output / FP32 accumulate。三条路径使用不同校准 roof，不能连成同一条加速折线。
 - benchmark 输出 JSON Lines；`tools/run_all.py` 聚合为 JSON。
 - 设置 `LAB_STAGE=03_float4_load` 可只运行/剖析某个阶段。
 - 默认 shape 适合数据中心 GPU，可用各 binary 的位置参数缩小问题。
@@ -66,6 +76,8 @@ CUDA_VISIBLE_DEVICES=0 cmake --build build -j
 CUDA_VISIBLE_DEVICES=0 python tools/run_all.py --build-dir build --output results/b300.json
 ```
 
+Blackwell GEMM 是可选 target，需要 CUTLASS headers；CMake 会依次检查仓库 third-party、PyTorch 的 CUTLASS 与 NVIDIA MathDx 路径，也可显式传入 `-DCUTLASS_INCLUDE_DIR=/path/to/cutlass/include`。该 target 使用 `-arch=sm_103a`。
+
 复现单阶段 NCU：
 
 ```bash
@@ -75,14 +87,17 @@ CUDA_VISIBLE_DEVICES=0 tools/profile_stage.sh \
 
 ## 当前 B300 快照
 
-- 所有 23 个 CUDA stage 通过正确性检查；6 个 TileLang 实现均已 JIT 并与 PyTorch 对照通过。
-- 独立 HBM copy roof：6.779 TB/s；严格 FP32 cuBLAS roof：68.525 TFLOP/s；ridge：10.109 FLOP/byte。
-- 最佳阶段相对最初阶段：Vector 1.75×、Reduction 1325×、Transpose 3.94×、Softmax 9.40×、LayerNorm 10.12×、SGEMM 3.91×。
+- 53 个可执行 CUDA stages/variants：49 个主边界点与 4 个额外 cross-boundary stages；本轮主表 49/49、扩展 sweep 50/50 正确。
+- 独立 roofs：HBM copy 6.795 TB/s、严格 FP32 68.517 TFLOP/s、TF32 TensorOp 946.432 TFLOP/s、FP16 TensorOp 1973.393 TFLOP/s。
+- Blackwell 2-SM TMA/UMMA/TMEM GEMM 在 4096³ 达约 1.52 PFLOP/s；NCU Tensor pipe 77.2%，SASS 确认 TMA multicast、two-CTA UMMA 与 TMEM load。
+- Transpose `cp.async` 成为本轮最快点；Reduce/Softmax/LayerNorm 的 cluster 路线和 Vector `cp.async` 负对照保留为可运行负结果。Top-K 通过 rows sweep 进行 shape dispatch；Prefix Sum 新增 CUB 与自写 device-wide look-back。
 - 原始时延、校准与 NCU 摘要在 [`results/`](results/)；HTML 报告不会把 NCU duration 混入 event timing。
 
 ## 参考资料
 
 - [LeetGPU Challenges](https://leetgpu.com/challenges/)
 - [TileLang 官方仓库与示例](https://github.com/tile-ai/tilelang/)
+- [FlashInfer](https://github.com/flashinfer-ai/flashinfer)
+- [QuACK](https://github.com/Dao-AILab/quack)
 - [NVIDIA CUDA C++ Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/)
 - [NVIDIA Nsight Compute Profiling Guide: Roofline](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#roofline-charts)

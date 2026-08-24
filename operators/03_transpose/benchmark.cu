@@ -2,6 +2,8 @@
 #include "stages/00_naive.cuh"
 #include "stages/01_shared_tile.cuh"
 #include "stages/02_padded_tile.cuh"
+#include "stages/03_xor_swizzle.cuh"
+#include "stages/10_cp_async_padded.cuh"
 
 int main(int argc, char** argv) {
   lab::print_device();
@@ -31,5 +33,7 @@ int main(int argc, char** argv) {
   RUN_STAGE("00_naive_strided_store", transpose_stage0::launch);
   RUN_STAGE("01_shared_32x32", transpose_stage1::launch);
   RUN_STAGE("02_shared_32x33", transpose_stage2::launch);
+  RUN_STAGE("03_xor_swizzle_32x32", transpose_stage3::launch);
+  RUN_STAGE("10_cp_async_padded", transpose_stage10::launch);
   CUDA_CHECK(cudaFree(in)); CUDA_CHECK(cudaFree(out));
 }

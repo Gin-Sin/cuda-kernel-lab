@@ -17,6 +17,8 @@ BINARIES = [
     "softmax_bench",
     "layernorm_bench",
     "gemm_bench",
+    "topk_bench",
+    "prefix_sum_bench",
 ]
 
 
@@ -51,4 +53,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

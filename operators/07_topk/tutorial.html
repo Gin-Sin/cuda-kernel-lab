@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Top-K · CUDA Kernel Lab</title>
+  <link rel="stylesheet" href="../../docs/assets/style.css">
+</head>
+<body>
+<nav><a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a><div class="links"><a href="#contract">边界</a><a href="#stages">阶段</a><a href="#models">模型</a><a href="#modern">现代实现</a></div></nav>
+<div class="wrap"><div class="breadcrumbs"><a href="../../docs/index.html">HOME</a> / 07_TOPK</div>
+<header class="doc-hero"><div class="eyebrow">07 · Selection / register network / radix</div><h1>Row-wise Top-K</h1><p class="lede">Top-K 不是“把 sort 写快一点”。核心选择是：全排序、比较网络还是 radix selection；每行分配几个线程；中间候选留在寄存器、shared 还是 global。</p><div class="chips"><span class="chip">32768 × 1024</span><span class="chip">FP32</span><span class="chip">K = 8</span><span class="chip">values + int32 indices</span></div></header>
+<div class="article"><aside class="toc"><a href="#contract">问题边界</a><a href="#stages">优化阶段</a><a href="#models">Roofline / Little</a><a href="#negative">负结果</a><a href="#modern">SOTA 对照</a><a href="#profile">验证</a></aside><main>
+<section id="contract"><h2>先固定语义</h2><p>每行返回降序的 8 个值和原始列索引；教学输入为有限、近似唯一的 FP32。CUDA 基准只计一个 hot kernel，输入已在设备上，输出已经分配。这个契约与 fused softmax+Top-K、变长 row、只返回 threshold 的边界不同，不能混在一张性能表里。</p><div class="formula">B_ideal = 4MN + (4 + 4)MK = 136,314,880 bytes<br>comparison count depends on algorithm → 不把它伪装成 FLOP Roofline</div></section>
+
+<section id="stages"><h2>七个受控阶段</h2>
+<div class="stage"><div class="tag">00_serial</div><div><h3>一线程一行 + register insertion Top-8</h3><p>每线程顺序读取 1024 个值，只在候选优于当前第 8 名时插入。它看似“朴素”，但 32768 行提供了足够 grid 并行度，而且没有跨线程合并开销。</p></div></div>
+<div class="stage"><div class="tag">01_full_sort</div><div><h3>CUB BlockRadixSort 全排序</h3><p>256 threads × 4 items 对整行做 radix sort，再取前 8。它是可靠的库级 block primitive，但为 K=8 排序全部 1024 项属于明显 over-compute。</p></div></div>
+<div class="stage"><div class="tag">02_warp</div><div><h3>warp register Top-8 + butterfly merge</h3><p>32 lanes 各自筛选局部 Top-8，再通过 shuffle 合并。这个版本故意保留“每 lane 都合并”的冗余，暴露通信网络也会成为瓶颈。</p></div></div>
+<div class="stage"><div class="tag">03_pruned</div><div><h3>裁剪 butterfly 的 active merge</h3><p>每轮只让每个 lane group 的最低 lane 合并，8-way merge 数量从 160 降到 31。shuffle 仍由整 warp 参与，避免不合法的 active mask。</p></div></div>
+<div class="stage"><div class="tag">04_adaptive</div><div><h3>16 threads/row + 128-bit load</h3><p>根据 N/K 调整每行线程数，让每线程处理 64 项；float4 搬运输入，subwarp 内归并。它对应 QuACK 的“自适应 row group + 128-bit copy + register network”设计轴，但不是 QuACK 源码的复制品。</p></div></div>
+<div class="stage"><div class="tag">10_warp_kway</div><div><h3>lane-local Top-8 + warp k-way head merge</h3><p>每 lane 保留排序候选，warp 连续 8 次选取所有 lane 当前 head 的最大值，并推进获胜 lane。相比全对全 butterfly，它把最终网络工作限定为 K 次全 warp 选择。</p></div></div>
+<div class="stage"><div class="tag">11_shape_dispatch</div><div><h3>用 rows sweep 选择并发来源</h3><p>当 rows 较少时选择 warp k-way 缩短单行关键路径；rows 足够多时回到 serial-per-row。dispatch 阈值来自本机 sweep，不伪装成跨 GPU 常数。</p></div></div>
+</section>
+
+<section id="models"><h2>Roofline 不够：还要算选择工作与并发</h2><p>Top-K 的 useful FLOPs 没有统一定义。低层 byte roof 仍能告诉我们至少要读一次输入、写一次结果，但不能解释 full sort 和 selection 的巨大工作差异。应增加算法工作账本：扫描次数、每项比较数、候选网络深度、shuffle 与 shared/global 中间流量。</p><div class="formula">P_payload = B_ideal / time<br>work amplification ≈ executed comparisons / minimum selection work</div><p>Little’s Law 用来检查并发粒度。单线程行处理的链很长，但大量独立 rows 可以隐藏延迟；增加 threads/row 会缩短单行关键路径，却减少一个 block 同时服务的 rows，并引入 lane 间通信。最佳 threads/row 因 N、K、dtype 和 batch 改变。</p></section>
+
+<section id="negative"><h2>负结果是本题的主课程</h2><div class="callout"><strong>B300 最终同轮实测：</strong> serial insertion 0.1985 ms；CUB full sort 0.6786 ms；未裁剪 warp merge 0.3374 ms；裁剪后 0.3110 ms；16-thread + float4 0.2073 ms。高级结构没有战胜 shape-specialized baseline，adaptive stage 反而慢约 4.4%。</div><p>这个结果不否定 radix/bitonic。它说明对 <code>M=32768,N=1024,K=8</code>，行数足以让 serial-per-row 形成高并发，而我们教学版的插入归并网络仍有较多指令。下一步应画 shape sweep：N 增大、M 减小时，串行关键路径会更快暴露。</p></section>
+
+<section id="modern"><h2>现代 selection network 已落地，radix/fusion 留作新边界</h2><p><span class="evidence-label measured">已实现并 sweep</span> register candidate、full radix sort 对照、warp/subwarp merge、128-bit load、warp k-way selection 与 shape dispatch。固定 N=1024,K=8 时，rows=8192 的 k-way 约 0.049 ms、serial 约 0.181 ms；rows=32768 时两者都约 0.197–0.199 ms，dispatch 回到 serial。</p><p><span class="evidence-label model">能力 roadmap</span> FlashInfer 的变长 multi-CTA radix selection、persistent CTA group，以及 QuACK 的 index bit packing / fused Top-K softmax 需要新的契约，不能拿来替换本页固定行、values+indices 的时延。参见 <a href="https://github.com/flashinfer-ai/flashinfer/blob/main/flashinfer/topk.py">FlashInfer Top-K API</a>、<a href="https://github.com/Dao-AILab/quack/blob/main/quack/topk.py">QuACK Top-K</a>。</p></section>
+
+<section id="profile"><h2>Profiler 证据清单</h2><p>同时检查：registers/thread 与 spill、global load 合并和实际读放大、shuffle/instruction 数、eligible warps、每行线程组导致的 occupancy 变化。对 radix 路线，还要观察 shared atomic contention、barrier stall 和跨 CTA 同步成本。</p></section>
+</main></div></div>
+<footer><div class="wrap"><a href="../06_gemm/tutorial.html">← GEMM</a> · <a href="../08_prefix_sum/tutorial.html">Prefix Sum →</a></div></footer>
+</body></html>

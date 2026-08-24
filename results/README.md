@@ -1,9 +1,11 @@
 # Measurement artifacts
 
 - `b300.json`: unprofiled CUDA-event distributions and derived useful rates.
-- `b300_calibration.jsonl`: independent HBM copy and FP32 cuBLAS calibration.
+- `b300_extended.json`: shape sweeps plus Blackwell GEMM and device-wide Prefix boundaries.
+- `b300_calibration.jsonl`: independent HBM copy plus FP32, TF32 TensorOp and FP16 TensorOp cuBLAS calibration.
 - `ncu_summary.json`: selected throughput and mechanism counters from warmed target launches.
 - `raw/`: local `.ncu-rep` reports; ignored because they are large and tool-version specific.
 
-The profiler used `--cache-control none`, so these are steady-state/warm-cache observations. NCU duration is deliberately not substituted for the unprofiled median.
+The main aggregate contains 49 correctness-checked points across 8 operators; the extended aggregate contains 50/50 valid shape/cross-boundary measurements. There are 53 unique executable CUDA stages/variants after counting Blackwell GEMM and the three device-scan stages once. The fresh Transpose padding/XOR/cp.async comparison, Reduce DSMEM cluster, and Blackwell TMA/UMMA/TMEM reports have exact paths and metric names in `ncu_summary.json`.
 
+The profiler used `--cache-control none`, so these are steady-state/warm-cache observations. NCU duration is deliberately not substituted for the unprofiled median.

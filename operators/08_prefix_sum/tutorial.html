@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Prefix Sum · CUDA Kernel Lab</title>
+  <link rel="stylesheet" href="../../docs/assets/style.css">
+</head>
+<body>
+<nav><a class="brand" href="../../docs/index.html">CUDA KERNEL LAB</a><div class="links"><a href="#contract">边界</a><a href="#stages">阶段</a><a href="#pebble">通信</a><a href="#modern">现代实现</a></div></nav>
+<div class="wrap"><div class="breadcrumbs"><a href="../../docs/index.html">HOME</a> / 08_PREFIX_SUM</div>
+<header class="doc-hero"><div class="eyebrow">08 · Scan / synchronization hierarchy</div><h1>Row-wise Prefix Sum</h1><p class="lede">Scan 是“有方向的 reduction”：总工作量可以是 O(N)，但结果间的依赖要求树形传播前缀。它连接 sampling CDF、radix histogram、stream compaction 和稀疏索引构造。</p><div class="chips"><span class="chip">32768 × 1024</span><span class="chip">int32</span><span class="chip">inclusive</span><span class="chip">one CTA / row</span></div></header>
+<div class="article"><aside class="toc"><a href="#contract">问题边界</a><a href="#stages">优化阶段</a><a href="#pebble">Red–Blue</a><a href="#roofline">Roofline</a><a href="#modern">现代对照</a><a href="#profile">验证</a></aside><main>
+<section id="contract"><h2>本页教 block-local batched scan</h2><p>数学语义为每行 int32 inclusive cumsum，固定 1024 列，一行由一个 CTA 完成。它刻意对应 sampling 中“每个概率行/直方图一个 block”的场景；它不是任意长度单数组的 device-wide scan，也没有把 CUB DeviceScan 的 decoupled look-back 冒充成本页实现。</p><div class="formula">Y[r,c] = Σ X[r,j], j=0…c<br>useful adds = M(N-1) · B_ideal = 8MN bytes · AI_ideal ≈ 0.125 add/byte</div></section>
+
+<section id="stages"><h2>六个 row-wise 层次 + 三个 device-wide 阶段</h2>
+<div class="stage"><div class="tag">00_serial</div><div><h3>一线程一行</h3><p>依赖链长度 1024；行之间独立。它仍可能比预期快，因为 32768 行提供了大量 thread-level concurrency。</p></div></div>
+<div class="stage"><div class="tag">01_hillis</div><div><h3>Hillis–Steele 双缓冲</h3><p>每轮把距离 1、2、4… 的前缀合并，深度 O(log N)，但总加法 O(N log N)，并需要双份 shared tile。</p></div></div>
+<div class="stage"><div class="tag">02_blelloch</div><div><h3>Blelloch upsweep / downsweep</h3><p>把工作量降到 O(N)，但 10 层 upsweep 加 10 层 downsweep 都需要 block barrier。work-efficient 不等于 latency-efficient。</p></div></div>
+<div class="stage"><div class="tag">03_warp</div><div><h3>warp shuffle → warp totals → block prefix</h3><p>1024 threads 各持一个元素。先在 32 个 warp 内 scan，lane 31 写出 warp total，再由 warp 0 scan 这 32 个 totals，最后加回前缀。</p></div></div>
+<div class="stage"><div class="tag">04_cub</div><div><h3>CUB BlockScan</h3><p>256 threads × 4 consecutive items，把线程内 serial scan 与跨线程 block scan 组合起来，减少线程数和同步开销，作为库级性能参照。</p></div></div>
+<div class="stage"><div class="tag">10_vectorized_warp</div><div><h3>自写 4 items/thread 两级 warp scan</h3><p>每线程先在寄存器中做 4 项前缀，再 scan thread total；warp 0 扫描 8 个 warp totals，最后加回。它把 CUB 背后的层次策略显式写出，便于检查同步与寄存器工作量。</p></div></div>
+<div class="stage"><div class="tag">20–22_device_scan</div><div><h3>独立 device-wide 边界</h3><p>对 2²⁴ 个 int32 元素比较单线程、CUB DeviceScan 和自写 decoupled look-back。自写版本用动态 tile 领取、aggregate/prefix 状态以及 device-scope acquire/release 原子传播跨 CTA 前缀。</p></div></div>
+</section>
+
+<section id="pebble"><h2>Red–Blue Pebble Game：中间前缀放在哪里？</h2><p>输入与输出各必须经过 HBM 一次；树的中间节点不应落到 global。Hillis–Steele 用 8 KiB shared 双缓冲换较短深度；Blelloch 用 4 KiB shared 保存树；hierarchical/CUB 路线把线程内前缀留在 register，只把 warp/block aggregate 暂存在 shared。</p><div class="formula">blue/HBM lower bound = read X + write Y<br>red/on-chip state = per-thread items + warp totals + barriers</div><p>若扩展到 device-wide scan，block totals 必须跨 CTA 传播：可以多 kernel 递归，也可以使用 look-back 协议。那是新的同步边界，不应隐藏在一次 block-local launch 里。</p></section>
+
+<section id="roofline"><h2>同一个 ideal AI，执行工作完全不同</h2><p>五个阶段的 compulsory bytes 相同，因此 ideal Roofline 点相同；但 Hillis–Steele 的实际加法和 shared traffic 约放大 log₂N 倍。Roofline 只能给 HBM 下界，不能替代 executed-work 与 on-chip traffic 账本。</p><div class="callout"><strong>B300 最终同轮实测：</strong> serial 0.2970 ms，Hillis–Steele 0.1414 ms，Blelloch 0.2025 ms，warp hierarchical 0.1353 ms，CUB BlockScan 0.0568 ms。CUB 达到 4.73 TB/s ideal payload，约为独立 copy roof 的 69.7%。</div><p>Little’s Law 的问题也从 HBM 延伸到 barrier：当一个 CTA 等待下一层树时，同 SM 上要有足够其他 CTA/warp 可发射。1024-thread block 的 resident-block 限制与 256-thread ×4 items 的 ILP 是本题的关键对比。</p></section>
+
+<section id="modern"><h2>Device-wide look-back 已经进入实现阶段</h2><p>FlashInfer 的 sampling/radix 场景说明 Prefix Sum 是通信 primitive，而非孤立练习。本站现在同时覆盖 row-wise shared/warp/CUB 路线和单数组 device-wide 路线；后者的自写 stage 22 真实实现跨 CTA look-back，并用 acquire/release 修复“偶发正确”的内存序 bug。</p><p><span class="evidence-label measured">B300 实测</span> 2²⁴ 元素上 CUB DeviceScan 约 0.045 ms，自写 look-back 约 0.4–0.5 ms，单线程约 763 ms。自写版本用于学习协议，不宣称超过 CUB。</p><p><span class="evidence-label model">能力 roadmap</span> 现在剩下的是与 stream compaction、radix histogram、sampling CDF 的 fusion，而不是 device-wide scan 本身。参见 <a href="https://flashinfer.ai/2025/03/10/sampling.html">FlashInfer sorting-free sampling</a>。</p></section>
+
+<section id="profile"><h2>Profiler 证据清单</h2><p>检查 barrier stall、shared transactions/conflicts、executed integer adds、eligible warps、active CTAs/SM、registers/thread。CUB 更快时，不能只写“库优化得好”；要用 barrier 数、线程内 items 与 occupancy/eligible warp 的证据解释。</p></section>
+</main></div></div>
+<footer><div class="wrap"><a href="../07_topk/tutorial.html">← Top-K</a> · <a href="../../docs/index.html">课程首页 →</a></div></footer>
+</body></html>

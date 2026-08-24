@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>现代 CUDA 实现证据图 · CUDA Kernel Lab</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<nav><a class="brand" href="index.html">CUDA KERNEL LAB</a><div class="links"><a href="#implemented">可运行阶段</a><a href="#shapes">Shape 分派</a><a href="#roadmap">Roadmap</a><a href="#sources">参考</a></div></nav>
+<header class="hero"><div class="wrap"><div class="eyebrow">Executable modern track / B300</div><h1>现代机制不是脚注，<br>而是可失败的实验。</h1><p class="lede">每个现代阶段都必须经过源码、正确性、CUDA-event 实测与机制证据四道门。页面保留失败结果：cluster、异步搬运或 Tensor Core 只有解决当前限制时才算优化。</p><div class="chips"><span class="chip">53 executable CUDA stages</span><span class="chip">4 calibrated roofs</span><span class="chip">shape sweep</span><span class="chip">NCU + SASS evidence</span></div></div></header>
+<main>
+<section id="implemented"><div class="wrap"><div class="eyebrow">01 / evidence ladder</div><h2>已经进入实现主线的现代阶段</h2><p class="lede">“有源码”不等于“正确”，“实测”不等于“有机制归因”，“用了新指令”也不等于“有竞争力”。点击筛选器检查不同证据层。</p>
+<div class="filter-row" role="group" aria-label="现代阶段筛选">
+  <button class="filter-button is-active" type="button" data-modern-filter="all">全部</button>
+  <button class="filter-button" type="button" data-modern-filter="profiled">NCU 闭环</button>
+  <button class="filter-button" type="button" data-modern-filter="competitive">有竞争力 / 条件最优</button>
+  <button class="filter-button" type="button" data-modern-filter="negative">负结果</button>
+  <span id="visible-count" class="filter-count"></span>
+</div>
+<div class="panel table-wrap"><table><thead><tr><th>Operator / stage</th><th>实际机制与结论</th><th>B300 event point</th><th>证据状态</th><th>Verdict</th></tr></thead><tbody id="modern-stage-body"></tbody></table></div>
+</div></section>
+
+<section id="shapes"><div class="wrap"><div class="eyebrow">02 / shape-sensitive experiments</div><h2>优化选择必须是函数，不是口号</h2><div class="split">
+  <div><h3>Top-K：并发来自 rows，还是一行内的 lanes？</h3><p>固定 <code>N=1024,K=8</code>，改变 rows。行数少时 warp k-way merge 缩短单行关键路径；行数足够大时 serial-per-row 自身已提供全设备并发，跨 lane 通信反而成为成本。</p><div class="panel table-wrap"><table><thead><tr><th>Rows</th><th>Serial ms</th><th>K-way ms</th><th>Dispatch ms</th><th>Winner</th></tr></thead><tbody id="topk-shape-body"></tbody></table></div></div>
+  <div><h3>Blackwell GEMM：独立精度契约</h3><p>阶段 20 不是“参考链接”，而是编译到 <code>sm_103a</code> 的 CUTLASS/CuTe kernel：2-SM TMA multicast、warp-specialized UMMA、TMEM accumulator 与 TMA epilogue。它使用 FP16 输入/输出、FP32 累加，因此只对比校准 FP16 roof。</p><div class="blackwell-summary" id="blackwell-summary"><span>载入扩展结果…</span></div><div class="callout"><strong>SASS / NCU：</strong> 检出 <code>UTMALDG.3D.MULTICAST.2CTA</code>、<code>UTCHMMA.2CTA</code>、<code>LDTM.16dp256bit.x4</code>；Tensor pipe 为 77.2%。低 occupancy 是大 shared tile 与专门化 pipeline 的资源取舍，不能孤立判为失败。</div></div>
+</div></div></section>
+
+<section id="models"><div class="wrap"><div class="eyebrow">03 / model-driven negatives</div><h2>三个“越现代越慢”的教学结论</h2><div class="grid">
+  <div class="card"><div class="num">CP.ASYNC / VECTOR</div><h3>无复用时，多一层就是多一层</h3><p>Vector Add 把 A/B 先搬到 shared，再相加写回。其 event time 与 float4 直接路径持平，没有可隐藏的 tile reuse，故保留为 negative control。</p></div>
+  <div class="card"><div class="num">CLUSTER / REDUCE</div><h3>省 launch，却饿死整张 GPU</h3><p>DSMEM 版本只发射一个 8-CTA cluster。NCU 为 0.0068 wave/SM、0.08 eligible warp/scheduler；Little’s Law 的并发条件先于“少一次 global partial”。</p></div>
+  <div class="card"><div class="num">CLUSTER / WIDE ROW</div><h3>跨 CTA 通信不是免费带宽</h3><p>Softmax/LayerNorm 的 8192-column cluster 版本正确可运行，但单 CTA 已能高效遍历该行；DSMEM merge 与 cluster sync 没有换来更低的关键路径。</p></div>
+</div></div></section>
+
+<section id="roadmap"><div class="wrap"><div class="eyebrow">04 / capability roadmap</div><h2>现在只有“尚未实现的能力”留在 roadmap</h2><p>这里不再重复已经落地的 cp.async、cluster、Tensor Core 或 device-wide look-back。剩余项会在进入源码和基准后移到上方证据表。</p><div class="panel table-wrap"><table><thead><tr><th>Track</th><th>下一项可执行实验</th><th>状态</th></tr></thead><tbody id="roadmap-body"></tbody></table></div></div></section>
+
+<section id="sources"><div class="wrap"><div class="eyebrow">05 / primary references</div><h2>参考用于提出机制，不用于替代实现</h2><p><a href="https://github.com/Dao-AILab/quack">QuACK</a>及其<a href="https://github.com/Dao-AILab/quack/blob/main/media/2025-07-10-membound-sol.md">memory-bound 设计说明</a>用于审计 128-bit copy、reload policy 与 cluster reduction；<a href="https://github.com/Dao-AILab/quack/blob/main/quack/gemm_sm100.py">SM100 GEMM</a>用于核对 Blackwell pipeline 设计轴。<a href="https://github.com/flashinfer-ai/flashinfer">FlashInfer</a>的<a href="https://github.com/flashinfer-ai/flashinfer/blob/main/flashinfer/topk.py">Top-K</a>和<a href="https://flashinfer.ai/2025/03/10/sampling.html">sampling</a>用于定义 radix、scan 与 fusion 的后续边界。本站实现是独立教学版本；性能结论只来自本仓库的 B300 结果。</p></div></section>
+</main>
+<footer><div class="wrap"><a href="index.html">← 返回课程首页</a> · 参考、实现、正确、实测、profiled、competitive 是六个不同状态。</div></footer>
+<script src="data/results.js"></script><script src="data/extended.js"></script><script src="assets/modern-map.js"></script>
+</body></html>
